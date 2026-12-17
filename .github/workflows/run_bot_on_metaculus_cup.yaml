@@ -12,8 +12,12 @@ concurrency:
 
 
 # Daily job to run the simple forecast bot
+# The scheduled run is off by default to keep model costs down (it re-forecasts
+# every Cup question each time). Set the repository variable
+# METACULUS_CUP_ENABLED to true to turn it on. Running it by hand always works.
 jobs:
   forecast_job:
+    if: vars.METACULUS_CUP_ENABLED == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest # determines the machine that will run the job - keep as is
     steps: # sets up the steps that will be run in order
       # setup repository with all necessary dependencies - keep as is
@@ -43,3 +47,9 @@ jobs:
           ASKNEWS_CLIENT_ID: ${{ secrets.ASKNEWS_CLIENT_ID }}
           ASKNEWS_SECRET: ${{ secrets.ASKNEWS_SECRET }}
           KEENABLE_API_KEY: ${{ secrets.KEENABLE_API_KEY }}
+          BOT_MAIN_MODEL: ${{ vars.BOT_MAIN_MODEL }}
+          BOT_RESEARCHER_MODEL: ${{ vars.BOT_RESEARCHER_MODEL }}
+          BOT_CHEAP_MODEL: ${{ vars.BOT_CHEAP_MODEL }}
+          BOT_PREDICTIONS_PER_QUESTION: ${{ vars.BOT_PREDICTIONS_PER_QUESTION }}
+          AIB_TOURNAMENT_ID: ${{ vars.AIB_TOURNAMENT_ID }}
+          MINIBENCH_TOURNAMENT_ID: ${{ vars.MINIBENCH_TOURNAMENT_ID }}

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -44,6 +45,55 @@ from integrations.keenable_searcher import KeenableSearcher
 
 dotenv.load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+# Recommended models (OpenRouter IDs, checked against openrouter.ai/api/v1/models
+# in December 2026). Override any of them with the env vars named below.
+DEFAULT_MAIN_MODEL = "openrouter/anthropic/claude-sonnet-5.5"
+DEFAULT_RESEARCHER_MODEL = "openrouter/perplexity/sonar-pro"
+DEFAULT_CHEAP_MODEL = "openrouter/anthropic/claude-haiku-5.5"
+
+
+def build_llms_from_env() -> dict | None:
+    """
+    Pick the models the bot uses.
+
+    - BOT_MAIN_MODEL: writes the forecasts (run several times per question).
+    - BOT_RESEARCHER_MODEL: searches the web for news on each question.
+      Can also be "asknews/news-summaries", "keenable" or "no_research".
+    - BOT_CHEAP_MODEL: summarises and parses the forecast text into numbers.
+
+    Without an OpenRouter key and without any override, return None so that
+    forecasting-tools picks its own defaults from whichever keys are set.
+    """
+    overrides = {
+        k: os.getenv(k)
+        for k in ("BOT_MAIN_MODEL", "BOT_RESEARCHER_MODEL", "BOT_CHEAP_MODEL")
+    }
+    if not os.getenv("OPENROUTER_API_KEY") and not any(overrides.values()):
+        return None
+
+    main_model = overrides["BOT_MAIN_MODEL"] or DEFAULT_MAIN_MODEL
+    cheap_model = overrides["BOT_CHEAP_MODEL"] or DEFAULT_CHEAP_MODEL
+    researcher_name = overrides["BOT_RESEARCHER_MODEL"] or DEFAULT_RESEARCHER_MODEL
+    if researcher_name.startswith(("asknews/", "smart-searcher/")) or researcher_name in (
+        "keenable",
+        "no_research",
+    ):
+        researcher: str | GeneralLlm = researcher_name
+    else:
+        researcher = GeneralLlm(
+            model=researcher_name, temperature=0.1, timeout=120, allowed_tries=2
+        )
+
+    return {
+        "default": GeneralLlm(
+            model=main_model, temperature=0.3, timeout=180, allowed_tries=2
+        ),
+        "summarizer": GeneralLlm(model=cheap_model, temperature=0.3),
+        "researcher": researcher,
+        "parser": GeneralLlm(model=cheap_model, temperature=0.0),
+    }
 
 
 class FallTemplateBot2026(ForecastBot):
@@ -707,28 +757,20 @@ if __name__ == "__main__":
     publish_to_metaculus = True
     print_startup_banner(run_mode, will_publish=publish_to_metaculus)
 
-    # Configure the bot. The `llms=` block below is commented out to use
-    # whichever default models forecasting-tools picks based on your env vars;
-    # uncomment and edit to pin specific models.
+    # Configure the bot. Models, ensemble size and tournament IDs can be
+    # changed without editing code: set them as GitHub repository Variables
+    # (Settings -> Secrets and variables -> Actions -> Variables). See SETUP.md.
     template_bot = FallTemplateBot2026(
         research_reports_per_question=1,
-        predictions_per_research_report=5,
+        predictions_per_research_report=int(
+            os.getenv("BOT_PREDICTIONS_PER_QUESTION") or 5
+        ),
         use_research_summary_to_forecast=False,
         publish_reports_to_metaculus=publish_to_metaculus,
         folder_to_save_reports_to=None,
         skip_previously_forecasted_questions=True,
         extra_metadata_in_explanation=True,
-        # llms={
-        #     "default": GeneralLlm(
-        #         model="openrouter/openai/gpt-4o",
-        #         temperature=0.3,
-        #         timeout=40,
-        #         allowed_tries=2,
-        #     ),
-        #     "summarizer": "openai/gpt-4o-mini",
-        #     "researcher": "asknews/news-summaries",
-        #     "parser": "openai/gpt-4o-mini",
-        # },
+        llms=build_llms_from_env(),
     )
 
     # Per-mode tournament URL shown in the summary banner footer. These
@@ -747,12 +789,14 @@ if __name__ == "__main__":
     if run_mode == "tournament":
         seasonal_tournament_reports = asyncio.run(
             template_bot.forecast_on_tournament(
-                client.CURRENT_AI_COMPETITION_ID, return_exceptions=True
+                os.getenv("AIB_TOURNAMENT_ID") or client.CURRENT_AI_COMPETITION_ID,
+                return_exceptions=True,
             )
         )
         minibench_reports = asyncio.run(
             template_bot.forecast_on_tournament(
-                client.CURRENT_MINIBENCH_ID, return_exceptions=True
+                os.getenv("MINIBENCH_TOURNAMENT_ID") or client.CURRENT_MINIBENCH_ID,
+                return_exceptions=True,
             )
         )
         forecast_reports = seasonal_tournament_reports + minibench_reports

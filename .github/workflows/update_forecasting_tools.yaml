@@ -1,0 +1,46 @@
+name: Update forecasting-tools
+
+# Metaculus publishes the IDs of each new tournament season (Spring 2027 etc.)
+# in the forecasting-tools package. This weekly job upgrades that one package
+# in uv.lock so the bot switches to the new season on its own. If you set
+# AIB_TOURNAMENT_ID or MINIBENCH_TOURNAMENT_ID as repository variables, those
+# win over the package values.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *" # daily, so a new season is picked up within a day
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  update_job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.0
+        with:
+          version: "0.13.1"
+      - name: Upgrade forecasting-tools
+        run: uv lock --upgrade-package forecasting-tools
+      - name: Check the bot still imports
+        run: |
+          uv sync --locked
+          uv run python -c "from forecasting_tools import MetaculusClient as C; c=C(); print('AIB', c.CURRENT_AI_COMPETITION_ID, 'MiniBench', c.CURRENT_MINIBENCH_ID)"
+      - name: Commit if changed
+        run: |
+          if git diff --quiet uv.lock; then
+            echo "forecasting-tools is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "Upgrade forecasting-tools"
+          git push
